@@ -603,7 +603,25 @@ def resume(request: ApiRequest, code: UUID) -> HttpResponse:
     check.last_ping = None
     check.alert_after = None
     check.save(update_fields=("status", "last_start", "last_ping", "alert_after"))
+    return JsonResponse(check.to_dict(v=request.v))
 
+
+@cors("POST")
+@csrf_exempt
+@authorize
+def mute(request: ApiRequest, code: UUID) -> HttpResponse:
+    check = get_object_or_404(Check, code=code)
+    if check.project_id != request.project.id:
+        return HttpResponseForbidden()
+
+    minutes = request.json.get("minutes") if isinstance(request.json, dict) else None
+    if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 0:
+        return JsonResponse(
+            {"error": "minutes must be a non-negative integer"}, status=400
+        )
+
+    check.muted_until = None if minutes == 0 else now() + td(minutes=minutes)
+    check.save(update_fields=("muted_until",))
     return JsonResponse(check.to_dict(v=request.v))
 
 
