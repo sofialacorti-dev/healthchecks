@@ -139,6 +139,7 @@ class CheckDict(TypedDict):
     filter_default_fail: bool
     badge_url: str
     last_duration: NotRequired[int]
+    muted_until: NotRequired[str | None]
     unique_key: NotRequired[str]
     ping_url: NotRequired[str]
     update_url: NotRequired[str]
@@ -220,6 +221,7 @@ class Check(models.Model):
     last_duration = models.DurationField(null=True, blank=True)
     has_confirmation_link = models.BooleanField(default=False)
     alert_after = models.DateTimeField(null=True, blank=True, editable=False)
+    muted_until = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=6, choices=STATUSES, default="new")
 
     # Used to pass downtime data to report templates. Not persisted to db.
@@ -433,6 +435,12 @@ class Check(models.Model):
         code_half = self.code.hex[:16]
         return hashlib.sha1(code_half.encode()).hexdigest()
 
+    def is_muted(self, *, at: datetime | None = None) -> bool:
+        """Return True if the check is currently within a scheduled mute window."""
+        if self.muted_until is None:
+            return False
+        return self.muted_until > (at or now())
+
     def filter_any(self) -> bool:
         return self.filter_subject or self.filter_body or self.filter_http_body
 
@@ -467,6 +475,9 @@ class Check(models.Model):
 
         if self.last_duration:
             result["last_duration"] = int(self.last_duration.total_seconds())
+
+        if self.muted_until:
+            result["muted_until"] = isostring(self.muted_until)
 
         if readonly:
             result["unique_key"] = self.unique_key
@@ -1400,6 +1411,10 @@ class Flip(models.Model):
 
         # Don't send alerts on new->up and paused->up transitions
         if self.new_status == "up" and self.old_status in ("new", "paused"):
+            return []
+
+        # Don't send alerts while the check is within a scheduled mute window
+        if self.owner.is_muted():
             return []
 
         if self.new_status not in ("up", "down"):
